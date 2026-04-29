@@ -1,11 +1,25 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/EmptyState";
 import { SearchWithClear } from "@/components/SearchWithClear";
-import { readAuthSession } from "@/lib/user-api";
+import {
+  ATTENDANCE_UPDATED_EVENT,
+  formatEventDate,
+  getCertificateStatus,
+  getCurrentAttendanceUser,
+  getRegisteredEventId,
+  getRequirementStatus,
+  getSelectedAttendanceEventId,
+  readRegisteredEvents,
+  readUserAttendanceRecords,
+  setSelectedAttendanceEvent,
+  type RegisteredEvent,
+} from "@/lib/attendance";
 
 type DisplayRow = {
+  eventId: string;
   name: string;
   date: string;
   status: string;
@@ -13,40 +27,57 @@ type DisplayRow = {
 };
 
 export function AttendancePageContent() {
-  const [records, setRecords] = useState<Array<Record<string, unknown>>>([]);
-  const [loadingError, setLoadingError] = useState("");
+  const [registeredEvents, setRegisteredEvents] = useState<RegisteredEvent[]>([]);
 
   useEffect(() => {
-    const session = readAuthSession();
-    if (!session?.token) {
-      return;
-    }
-    const base =
-      process.env.NEXT_PUBLIC_BACKEND_USER_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:4101";
-    fetch(`${base}/api/attendance`, {
-      headers: { Authorization: `Bearer ${session.token}` },
-    })
-      .then(async (response) => {
-        const json = await response.json();
-        if (!response.ok) {
-          throw new Error(json?.error || "Failed to load attendance records.");
-        }
-        setRecords(Array.isArray(json.attendance) ? json.attendance : []);
-      })
-      .catch((error) => setLoadingError(error instanceof Error ? error.message : "Failed to load attendance records."));
+    const syncFromStorage = () => {
+      const events = readRegisteredEvents();
+      setRegisteredEvents(Array.isArray(events) ? events : []);
+      const selected = getSelectedAttendanceEventId();
+      if (selected) {
+      } else if (events.length > 0) {
+        const fallbackId = getRegisteredEventId(events[0]);
+        setSelectedAttendanceEvent(fallbackId);
+      }
+    };
+
+    syncFromStorage();
+
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === "dcspaceRegisteredEvents" || event.key.startsWith("dcspaceAttendanceRecords:")) {
+        syncFromStorage();
+      }
+    };
+
+    window.addEventListener("pageshow", syncFromStorage);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(ATTENDANCE_UPDATED_EVENT, syncFromStorage);
+
+    return () => {
+      window.removeEventListener("pageshow", syncFromStorage);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(ATTENDANCE_UPDATED_EVENT, syncFromStorage);
+    };
   }, []);
 
   const displayedRecords = useMemo<DisplayRow[]>(() => {
-    if (records.length === 0) {
+    if (registeredEvents.length === 0) {
       return [];
     }
-    return records.map((record) => ({
-      name: String(record.eventTitle || "Event"),
-      date: String(record.eventDate || "Date"),
-      status: Number(record.attendedMinutes || 0) > 0 ? "Attended" : "Absent",
-      certificate: Number(record.attendedMinutes || 0) > 0 ? "Eligible" : "Processing",
-    }));
-  }, [records]);
+    const user = getCurrentAttendanceUser();
+    const records = readUserAttendanceRecords(user);
+    return registeredEvents.map((event) => {
+      const eventId = getRegisteredEventId(event);
+      const record = records[eventId];
+      return {
+        eventId,
+        name: event.name || "Event",
+        date: formatEventDate(event),
+        status: getRequirementStatus(record, event),
+        certificate: getCertificateStatus(record, event),
+      };
+    });
+  }, [registeredEvents]);
 
   return (
     <>
@@ -78,13 +109,19 @@ export function AttendancePageContent() {
 
                 <tbody>
                   {displayedRecords.map((event) => (
-                    <tr key={`${event.name}-${event.date}`}>
+                    <tr key={event.eventId}>
                       <td>{event.name}</td>
                       <td className="cell-muted">{event.date}</td>
                       <td className="cell-muted">{event.status}</td>
                       <td className="cert">{event.certificate}</td>
                       <td className="col-open">
-                        <a href="/attendance/details" className="open-btn open-btn--ghost">
+                        <Link
+                          href="/attendance/details"
+                          className="open-btn open-btn--ghost"
+                          onClick={() => {
+                            setSelectedAttendanceEvent(event.eventId);
+                          }}
+                        >
                           View Details
                           <svg viewBox="0 0 24 24" fill="none" aria-hidden>
                             <path
@@ -95,7 +132,7 @@ export function AttendancePageContent() {
                               strokeLinejoin="round"
                             />
                           </svg>
-                        </a>
+                        </Link>
                       </td>
                     </tr>
                   ))}
@@ -130,7 +167,6 @@ export function AttendancePageContent() {
         ) : (
           <EmptyState message="No attendance records found yet. Once you join an event, you can track your attendance here." />
         )}
-        {loadingError && <p className="auth-field-error">{loadingError}</p>}
       </div>
     </>
   );

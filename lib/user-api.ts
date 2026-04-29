@@ -1,6 +1,6 @@
 const configuredBackendUrl = process.env.NEXT_PUBLIC_BACKEND_USER_API_URL;
 const authStorageKey = "dcspace_auth";
-const requestTimeoutMs = 10000;
+const requestTimeoutMs = 20000;
 
 function getCandidateBaseUrls() {
   const urls = new Set<string>();
@@ -113,7 +113,12 @@ async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<T>
         signal: controller.signal,
       });
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
+      const errorMessage = error instanceof Error ? error.message.toLowerCase() : "";
+      if (
+        (error instanceof Error && error.name === "AbortError") ||
+        errorMessage.includes("aborted") ||
+        errorMessage.includes("fetch is aborted")
+      ) {
         lastError = new Error("Request timed out. Please check the server and try again.");
       } else {
         lastError = new Error(
@@ -218,6 +223,37 @@ export async function submitOrganizedEvent(
   return apiRequest<{ event: UserEvent; message: string }>("/api/events", {
     method: "POST",
     body: event,
+  });
+}
+
+export async function recordAttendanceTap(
+  token: string,
+  payload: {
+    eventId: string;
+    eventName: string;
+    eventDate: string;
+    rfidNumber: string;
+  },
+) {
+  return apiRequest<{
+    message: string;
+    tapType: "tap in" | "tap out";
+    currentTime: string;
+    record: {
+      eventId: string;
+      eventName: string;
+      eventDate: string;
+      studentNumber: string;
+      rfidNumber: string;
+      tapIn?: string;
+      tapOut?: string;
+      taps?: Array<{ tapIn?: string; tapOut?: string }>;
+      updatedAt: string;
+    };
+  }>("/api/attendance", {
+    method: "POST",
+    token,
+    body: payload,
   });
 }
 

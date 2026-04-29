@@ -1,4 +1,7 @@
+import { readAuthSession, recordAttendanceTap } from "@/lib/user-api";
+
 export const REGISTERED_EVENTS_KEY = "dcspaceRegisteredEvents";
+const REGISTERED_EVENTS_KEY_V2 = "dcspace_registered_events";
 export const LOGGED_IN_KEY = "dcspaceLoggedIn";
 export const CURRENT_USER_KEY = "dcspaceCurrentUser";
 export const SELECTED_ATTENDANCE_EVENT_KEY = "dcspaceSelectedAttendanceEventId";
@@ -91,7 +94,23 @@ function normalizeRfid(value: string) {
 }
 
 export function readRegisteredEvents() {
-  return readJson<RegisteredEvent[]>(window.localStorage, REGISTERED_EVENTS_KEY, []);
+  const byKey = new Map<string, RegisteredEvent>();
+  const addEvents = (events: RegisteredEvent[]) => {
+    for (const event of events) {
+      const name = present(event?.name);
+      const dateTime = present(event?.dateTime);
+      if (!name || name.toLowerCase() === "event name") {
+        continue;
+      }
+      const id = present(event?.id);
+      const key = id || `${name}|${dateTime}`;
+      byKey.set(key, event);
+    }
+  };
+
+  addEvents(readJson<RegisteredEvent[]>(window.localStorage, REGISTERED_EVENTS_KEY, []));
+  addEvents(readJson<RegisteredEvent[]>(window.localStorage, REGISTERED_EVENTS_KEY_V2, []));
+  return Array.from(byKey.values());
 }
 
 export function signInAttendanceUser(email?: string) {
@@ -137,6 +156,7 @@ export function signOutAttendanceUser() {
 
 export function getCurrentAttendanceUser(): AttendanceUser {
   const sessionUser = readJson<Partial<AttendanceUser>>(window.sessionStorage, CURRENT_USER_KEY, {});
+  const authSessionRaw = window.localStorage.getItem("dcspace_auth");
   const studentEmail =
     present(sessionUser.studentEmail) || present(window.localStorage.getItem("dcspaceStudentEmail"));
   const studentNumber =
@@ -147,7 +167,8 @@ export function getCurrentAttendanceUser(): AttendanceUser {
     present(sessionUser.rfidNumber) || present(window.localStorage.getItem("dcspaceRfidNumber"));
   const isLoggedIn =
     window.sessionStorage.getItem(LOGGED_IN_KEY) === "true" ||
-    Boolean(window.sessionStorage.getItem(CURRENT_USER_KEY));
+    Boolean(window.sessionStorage.getItem(CURRENT_USER_KEY)) ||
+    Boolean(authSessionRaw);
 
   return {
     firstName: present(sessionUser.firstName) || present(window.localStorage.getItem("dcspaceFirstName")),
@@ -349,7 +370,11 @@ export function getSelectedAttendanceEventId() {
   return window.localStorage.getItem(SELECTED_ATTENDANCE_EVENT_KEY) || "";
 }
 
-export function recordRfidAttendanceTap(scannedRfid: string, events: RegisteredEvent[]) {
+export async function recordRfidAttendanceTap(
+  scannedRfid: string,
+  events: RegisteredEvent[],
+  selectedEventId?: string,
+) {
   const user = getCurrentAttendanceUser();
   const normalizedScan = normalizeRfid(scannedRfid);
 
@@ -361,17 +386,54 @@ export function recordRfidAttendanceTap(scannedRfid: string, events: RegisteredE
     return { ok: false, message: "RFID card does not match the signed-in account." };
   }
 
-  const ongoingEvent = events.find((event) => getEventStatus(event) === "Ongoing");
+  const selectedEvent = selectedEventId
+    ? events.find((event) => getRegisteredEventId(event) === selectedEventId)
+    : null;
+  const targetEvent = selectedEvent || events.find((event) => getEventStatus(event) === "Ongoing") || events[0];
 
-  if (!ongoingEvent) {
-    return { ok: false, message: "No registered event is ongoing today." };
+  if (!targetEvent) {
+    return { ok: false, message: "No registered event found for attendance." };
   }
 
-  const eventId = getRegisteredEventId(ongoingEvent);
+  const eventId = getRegisteredEventId(targetEvent);
   const records = readUserAttendanceRecords(user);
   const now = new Date();
   const currentTime = formatAttendanceTime(now);
   const existingRecord = records[eventId];
+
+  const authSession = readAuthSession();
+  const token = authSession?.token || "";
+  if (token) {
+    try {
+      const response = await recordAttendanceTap(token, {
+        eventId,
+        eventName: targetEvent.name || "Event Name",
+        eventDate: formatEventDate(targetEvent),
+        rfidNumber: scannedRfid,
+      });
+      const backendRecord = response.record;
+      const nextRecord: AttendanceRecord = {
+        eventId: backendRecord.eventId,
+        eventName: backendRecord.eventName,
+        eventDate: backendRecord.eventDate,
+        studentNumber: backendRecord.studentNumber || user.studentNumber,
+        rfidNumber: backendRecord.rfidNumber || user.rfidNumber,
+        taps: Array.isArray(backendRecord.taps) ? backendRecord.taps : [],
+        tapIn: backendRecord.tapIn,
+        tapOut: backendRecord.tapOut,
+        updatedAt: backendRecord.updatedAt || new Date().toISOString(),
+      };
+      records[eventId] = nextRecord;
+      writeUserAttendanceRecords(user, records);
+      setSelectedAttendanceEvent(eventId);
+      return {
+        ok: true,
+        message: response.message,
+      };
+    } catch {
+      // Fall back to local persistence if backend is unavailable.
+    }
+  }
 
   const taps = existingRecord?.taps?.length
     ? [...existingRecord.taps]
@@ -391,8 +453,8 @@ export function recordRfidAttendanceTap(scannedRfid: string, events: RegisteredE
 
   const nextRecord: AttendanceRecord = {
     eventId,
-    eventName: ongoingEvent.name || "Event Name",
-    eventDate: formatEventDate(ongoingEvent),
+    eventName: targetEvent.name || "Event Name",
+    eventDate: formatEventDate(targetEvent),
     studentNumber: user.studentNumber,
     rfidNumber: user.rfidNumber,
     taps,
@@ -454,6 +516,7 @@ function formatAttendanceTime(date: Date) {
   return date.toLocaleTimeString("en-US", {
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hour12: true,
   });
 }

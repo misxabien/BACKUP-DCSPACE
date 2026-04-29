@@ -37,8 +37,18 @@ type StoredRegisteredEvent = {
   dateTime: string;
   venue: string;
   organizer: string;
+  minAttendance?: string;
   posterImage?: string;
 };
+
+function shouldKeepPosterInStorage(value: string) {
+  const poster = String(value || "").trim();
+  if (!poster) return false;
+  // Base64 data URLs can exceed localStorage quota quickly.
+  if (poster.startsWith("data:")) return false;
+  // Keep regular URLs/small values only.
+  return poster.length <= 2048;
+}
 
 function getRegisteredEventStatusLabel(eventDate?: EventDetailsPageContentProps["eventDate"]) {
   if (!eventDate?.month || !eventDate.day || !eventDate.year) {
@@ -184,6 +194,9 @@ export function EventDetailsPageContent({ source = "events", eventDate }: EventD
       const resolvedDate = apiEvent?.date || fallbackFromQuery.date;
       const dateParts = toDateParts(resolvedDate);
       const eventIdForStorage = apiEvent?.id || eventId || `${details.name}-${details.dateTime}`.replace(/\s+/g, "-").toLowerCase();
+      const posterForStorage = shouldKeepPosterInStorage(apiEvent?.posterImage || "")
+        ? String(apiEvent?.posterImage || "")
+        : "";
       const newEvent = {
         id: eventIdForStorage,
         month: dateParts.month,
@@ -193,14 +206,27 @@ export function EventDetailsPageContent({ source = "events", eventDate }: EventD
         dateTime: details.dateTime,
         venue: details.venue || "Event Venue",
         organizer: details.organizer || "Event Organizer",
-        posterImage: apiEvent?.posterImage || "",
+        minAttendance: apiEvent?.minAttendance || "",
+        posterImage: posterForStorage,
       };
 
       const dedupedEvents = [
         newEvent,
         ...existingEvents.filter((event) => String(event.id || "") !== newEvent.id),
       ];
-      window.localStorage.setItem(registeredEventsStorageKey, JSON.stringify(dedupedEvents as StoredRegisteredEvent[]));
+      try {
+        window.localStorage.setItem(
+          registeredEventsStorageKey,
+          JSON.stringify(dedupedEvents as StoredRegisteredEvent[]),
+        );
+      } catch {
+        // Retry without poster data if quota is near limit.
+        const withoutPoster = dedupedEvents.map((event) => ({ ...event, posterImage: "" }));
+        window.localStorage.setItem(
+          registeredEventsStorageKey,
+          JSON.stringify(withoutPoster as StoredRegisteredEvent[]),
+        );
+      }
     }
 
     setIsRedirecting(true);

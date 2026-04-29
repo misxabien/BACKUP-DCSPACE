@@ -21,7 +21,6 @@ export async function POST(request) {
       return withCors(NextResponse.json({ error: validationError }, { status: 400 }));
     }
 
-    const db = await getDb();
     const newEvent = {
       title: String(body.eventName).trim(),
       date: String(body.date || "").trim(),
@@ -42,10 +41,12 @@ export async function POST(request) {
       certificate: "Processing",
       createdAt: new Date().toISOString(),
     };
+    const db = await getDb();
     const result = await db.collection("events").insertOne(newEvent);
+    const savedEvent = { ...newEvent, _id: result.insertedId };
     return withCors(
       NextResponse.json(
-        { message: "Event created successfully.", event: toEventResponse({ ...newEvent, _id: result.insertedId }) },
+        { message: "Event created successfully.", event: toEventResponse(savedEvent) },
         { status: 201 },
       ),
     );

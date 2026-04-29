@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { FormEvent } from "react";
 import { useState } from "react";
+import { signInAttendanceUser } from "@/lib/attendance";
 import { loginUser, saveAuthSession } from "@/lib/user-api";
 
 export function LoginForm() {
@@ -28,6 +29,16 @@ export function LoginForm() {
       setIsLoading(true);
       const result = await loginUser(email, password);
       saveAuthSession(result.token, result.user);
+      window.localStorage.setItem("dcspaceFirstName", result.user.firstName || "");
+      window.localStorage.setItem("dcspaceLastName", result.user.lastName || "");
+      window.localStorage.setItem("dcspaceStudentNumber", result.user.studentNumber || "");
+      window.localStorage.setItem("dcspaceStudentEmail", result.user.email || email);
+      window.localStorage.setItem("dcspaceRfidNumber", result.user.rfidNumber || "");
+      window.localStorage.setItem("dcspaceCourse", result.user.course || "");
+      window.localStorage.setItem("dcspaceSchool", result.user.school || "");
+      window.localStorage.setItem("dcspaceOrganizationPart", result.user.organizationPart || "");
+      window.localStorage.setItem("dcspaceOrganizationRole", result.user.organizationRole || "");
+      signInAttendanceUser(result.user.email || email);
       router.push("/dashboard");
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Failed to login.");

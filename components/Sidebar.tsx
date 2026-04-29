@@ -15,7 +15,14 @@ export function Sidebar() {
     <header className="topbar" aria-label="Primary navigation">
       <Link className="topbar__brand" href="/dashboard" aria-label="DC Space dashboard">
         <span className="topbar__logo" aria-hidden="true">
-          Logo
+          <Image
+            className="topbar__logo-image"
+            src="/assets/logo-dc-space.png"
+            width={150}
+            height={60}
+            alt=""
+            priority
+          />
         </span>
         <span className="topbar__brand-name">DC Space</span>
       </Link>
